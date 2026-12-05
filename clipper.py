@@ -47,31 +47,62 @@ def helix(tok, path, params):
     return r.json()["data"]
 
 
+def chunks(xs, n=100):
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+
+
+def watch_list():
+    """login -> its tier settings from config.json."""
+    out = {}
+    for tier in CFG.get("tiers", {}).values():
+        for login in tier["logins"]:
+            out[login.lower()] = tier
+    return out
+
+
 def find_candidates(tok, seen):
     now = dt.datetime.now(dt.timezone.utc)
     since = (now - dt.timedelta(hours=CFG.get("lookback_hours", 3))).strftime("%Y-%m-%dT%H:%M:%SZ")
-    streamers = {s["login"].lower(): s for s in CFG["streamers"]}
-    users = helix(tok, "users", [("login", l) for l in streamers])
-    live = {s["user_login"].lower(): s["viewer_count"]
-            for s in helix(tok, "streams", [("user_login", l) for l in streamers] + [("first", "100")])}
+    wl = watch_list()
+    users, live = [], {}
+    for batch in chunks(list(wl)):
+        users += helix(tok, "users", [("login", l) for l in batch])
+        for s in helix(tok, "streams", [("user_login", l) for l in batch] + [("first", "100")]):
+            live[s["user_login"].lower()] = s["viewer_count"]
+    max_age = CFG.get("max_age_min", 60)
+
+    def add(c, rule, login, name, cands):
+        if c["id"] in seen or c["view_count"] < rule["min_views"]:
+            return
+        made = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+        age_min = max(1.0, (now - made).total_seconds() / 60)
+        vpm = c["view_count"] / age_min                    # views per minute since the clip was made
+        if age_min > max_age or vpm < rule["min_views_per_min"]:
+            return
+        viewers = live.get(login) or c.get("_viewers") or 0
+        # rank by speed, adjusted for audience size: a fast clip on a small stream can beat a slow one on a giant
+        score = vpm / max(1.0, viewers / 10000) ** 0.5
+        c.update(_age=age_min, _vpm=vpm, _score=score, _login=login, _name=name, _live=login in live)
+        cands.append(c)
+
     cands = []
+    # every streamer on the list: clips made in the lookback window
     for u in users:
         login = u["login"].lower()
-        conf = streamers[login]
-        min_views = conf.get("min_views", CFG.get("min_views_default", 150))
         for c in helix(tok, "clips", {"broadcaster_id": u["id"], "started_at": since, "first": "20"}):
-            if c["id"] in seen or c["view_count"] < min_views:
-                continue
-            made = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
-            age_min = max(1.0, (now - made).total_seconds() / 60)
-            c["_age"] = age_min
-            c["_score"] = c["view_count"] / age_min          # views per minute = how fast it's taking off
-            c["_login"] = login
-            c["_name"] = u["display_name"]
-            c["_live"] = login in live
-            cands.append(c)
-    cands.sort(key=lambda c: c["_score"], reverse=True)
-    return cands
+            add(c, wl[login], login, u["display_name"], cands)
+    # whole categories (e.g. Fortnite): the biggest clips from anyone streaming it
+    for cat in CFG.get("categories", []):
+        games = helix(tok, "games", {"name": cat["name"]})
+        if not games:
+            continue
+        for c in helix(tok, "clips", {"game_id": games[0]["id"], "started_at": since, "first": "50"}):
+            login = c["broadcaster_name"].lower().replace(" ", "")
+            add(c, cat, login, c["broadcaster_name"], cands)
+    # de-duplicate (a clip can appear twice) and rank by how fast it's taking off
+    uniq = {c["id"]: c for c in cands}
+    return sorted(uniq.values(), key=lambda c: c["_score"], reverse=True)
 
 
 # ---------------- picking the best seconds ----------------
@@ -186,7 +217,7 @@ def render(raw, start, end, ass, out):
 def send(video, c):
     tags = " ".join(f"#{t}" for t in [c["_login"], "streamer", "twitch"])
     cap = (f"🔥 {c['_name']}: {c['title']}\n"
-           f"{c['view_count']:,} clip views in {c['_age']:.0f} min" + (" · LIVE NOW" if c["_live"] else "") + "\n"
+           f"{c['view_count']:,} clip views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)" + (" · LIVE NOW" if c["_live"] else "") + "\n"
            f"{c['url']}\n\n"
            f"Caption idea:\n{c['title']} 😭 {tags}\n"
            f"(Campaign clip? add the campaign tags and #ad at the end.)")
@@ -242,7 +273,7 @@ def main():
     state["seen"] = list(seen)[-3000:]
     json.dump(state, open(STATE_FILE, "w"))
     if "--hello" in sys.argv:
-        tg_text(f"Auto-clipper is running ✅ Watching {len(CFG['streamers'])} streamers. {len(cands)} clips over threshold right now.")
+        tg_text(f"Auto-clipper is running ✅ Watching {len(watch_list())} streamers + {len(CFG.get('categories', []))} category. {len(cands)} clips over threshold right now.")
 
 
 if __name__ == "__main__":

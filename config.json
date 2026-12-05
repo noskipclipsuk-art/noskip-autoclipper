@@ -1,20 +1,145 @@
 {
-  "lookback_hours": 3,
-  "max_per_run": 2,
-  "min_views_default": 150,
+  "_how_it_works": "A clip qualifies when it is under max_age_min minutes old, has at least min_views, and is gaining at least min_views_per_min views a minute. Qualifying clips are ranked by speed, adjusted for how big the streamer's live audience is, so a fast clip on a smaller stream can beat a slow one on a giant stream.",
+  "lookback_hours": 1.5,
+  "max_age_min": 60,
+  "max_per_run": 3,
   "min_len": 8,
   "max_len": 12,
   "whisper_model": "small.en",
-  "streamers": [
-    {"login": "kaicenat", "min_views": 1500},
-    {"login": "jynxzi", "min_views": 800},
-    {"login": "caseoh_", "min_views": 800},
-    {"login": "plaqueboymax", "min_views": 500},
-    {"login": "stableronaldo", "min_views": 500},
-    {"login": "emiru", "min_views": 300},
-    {"login": "extraemily", "min_views": 200},
-    {"login": "angryginge13", "min_views": 200},
-    {"login": "chunkz", "min_views": 150},
-    {"login": "behzinga", "min_views": 150}
+  "tiers": {
+    "mega": {
+      "min_views_per_min": 40,
+      "min_views": 150,
+      "note": "biggest US streamers and Kai's circle",
+      "logins": [
+        "kaicenat",
+        "jynxzi",
+        "caseoh_",
+        "xqc",
+        "hasanabi",
+        "zackrawrr",
+        "ludwig",
+        "plaqueboymax",
+        "stableronaldo",
+        "lacy",
+        "fanum",
+        "dukedennis",
+        "agent00",
+        "sketch",
+        "jasontheween",
+        "moistcr1tikal",
+        "summit1g",
+        "shroud",
+        "timthetatman",
+        "tarik"
+      ]
+    },
+    "big": {
+      "min_views_per_min": 20,
+      "min_views": 80,
+      "note": "big US variety, IRL and women streamers",
+      "logins": [
+        "pokimane",
+        "valkyrae",
+        "quarterjade",
+        "fuslie",
+        "tinakitten",
+        "kkatamina",
+        "ironmouse",
+        "sodapoppin",
+        "nmplol",
+        "mizkif",
+        "erobb221",
+        "lirik",
+        "nickmercs",
+        "cloakzy",
+        "drlupo",
+        "berleezy",
+        "yourragegaming",
+        "silky",
+        "jidion",
+        "rayasianboy",
+        "cinna",
+        "amouranth",
+        "tenz",
+        "jerma985",
+        "loltyler1",
+        "esfandtv",
+        "ohnepixel",
+        "pokelawls",
+        "xchocobars",
+        "squeex",
+        "cohhcarnage",
+        "maximilian_dood",
+        "kittyplays",
+        "botezlive",
+        "qtcinderella"
+      ]
+    },
+    "fortnite": {
+      "min_views_per_min": 15,
+      "min_views": 60,
+      "note": "Fortnite pros and creators",
+      "logins": [
+        "ninja",
+        "tfue",
+        "bugha",
+        "clix",
+        "peterbot",
+        "nickeh30",
+        "sypherpk",
+        "lachlan",
+        "mrsavage",
+        "mongraal",
+        "benjyfishy",
+        "loserfruit",
+        "khanada",
+        "reverse2k",
+        "aussieantics"
+      ]
+    },
+    "uk": {
+      "min_views_per_min": 6,
+      "min_views": 30,
+      "note": "UK streamers, fits Self Made UK",
+      "logins": [
+        "angryginge13",
+        "chunkz",
+        "behzinga",
+        "zerkaa",
+        "tbjzl",
+        "vikkstar123",
+        "taliamar",
+        "tommyinnit",
+        "tubbo",
+        "wilbursoot",
+        "philza",
+        "nihachu",
+        "ranboolive",
+        "castro1021",
+        "pieface23",
+        "nepenthez",
+        "aj3",
+        "bateson87",
+        "dannyaarons",
+        "deji"
+      ]
+    },
+    "reach": {
+      "min_views_per_min": 5,
+      "min_views": 25,
+      "note": "Reach campaign (lower bar so you never miss one)",
+      "logins": [
+        "emiru",
+        "extraemily"
+      ]
+    }
+  },
+  "categories": [
+    {
+      "name": "Fortnite",
+      "min_views_per_min": 80,
+      "min_views": 400
+    }
   ]
 }
