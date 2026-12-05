@@ -129,7 +129,7 @@ def find_candidates(tok, seen):
     cands = []
     for u in users:
         login = u["login"].lower()
-        clips = helix(tok, "clips", {"broadcaster_id": u["id"], "started_at": since, "first": "100"})
+        clips = helix_all(tok, "clips", {"broadcaster_id": u["id"], "started_at": since}, limit=CFG.get("clips_per_streamer", 300))
         for g in group_moments(clips):
             judge(g, wl[login], login, u["display_name"], cands)
     for cat in CFG.get("categories", []):
@@ -207,11 +207,43 @@ def pick_window(dur, peak, words, rule=None):
 
 
 # ---------------- render ----------------
-def clean_hook(title, name):
+LAUGH = re.compile(r"^(l+o+l+|lm+f?a+o+|w+|o+m+g+|bro+|ha(ha)+h?|he(he)+|kek|xd+|wtf|nah+|yo+|what+|bruh+|dead|crying|insane|wild)$")
+
+
+def weak_title(title):
+    words = re.findall(r"[a-zA-Z']+", title)
+    letters = sum(len(w) for w in words)
+    return letters < 5 or len(words) == 0 or (len(words) <= 2 and all(LAUGH.match(w.lower()) for w in words))
+
+
+def best_line(words, start, end, peak):
+    """The line actually said around the big moment: a sentence of 3-9 words, closest to the peak."""
+    ws = [w for w in words if start - 0.2 <= w["s"] <= end]
+    sents, cur = [], []
+    for i, w in enumerate(ws):
+        if cur and (w["s"] - cur[-1]["e"] > 0.6):
+            sents.append(cur)
+            cur = []
+        cur.append(w)
+        if re.search(r"[.!?]$", w["w"]):
+            sents.append(cur)
+            cur = []
+    if cur:
+        sents.append(cur)
+    good = [s for s in sents if 3 <= len(s) <= 9] or [s[:9] for s in sents if len(s) > 9]
+    if not good:
+        return ""
+    s = min(good, key=lambda s: abs((s[0]["s"] + s[-1]["e"]) / 2 - peak))
+    txt = " ".join(re.sub(r"[^\w'?!,-]", "", w["w"]) for w in s).strip(" ,")
+    return txt[:1].upper() + txt[1:]
+
+
+def clean_hook(title, name, words=None, start=0, end=0, peak=0):
     t = re.sub(r"[^\w\s'!?.,&@#%-]", "", title).strip()
     t = re.sub(r"\s+", " ", t)
-    if len(t) < 4:
-        t = f"{name} can't believe this"
+    if weak_title(t):
+        line = best_line(words or [], start, end, peak)
+        t = f'"{line}"' if line else f"{name} lost it"
     if len(t) > 46:
         t = t[:44].rsplit(" ", 1)[0] + "..."
     return t
@@ -282,7 +314,7 @@ def send(video, c):
     cap = (f"🔥 {c['_name']}: {c['title']}\n"
            f"✂️ {c['_clippers']} people clipped this · {c['_views']:,} views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)" + (" · LIVE NOW" if c["_live"] else "") + "\n"
            f"{c['url']}\n\n"
-           f"Caption idea:\n{c['title']} 😭 {tags}\n"
+           f"Caption idea:\n{c.get('_hook', c['title']).strip(chr(34))} 😭 {tags}\n"
            f"(Campaign clip? add the campaign tags and #ad at the end.)")
     with open(video, "rb") as f:
         if DISCORD:
@@ -316,6 +348,12 @@ def main():
     tok = twitch_token()
     cands = find_candidates(tok, seen)
     print(f"{len(cands)} clips over threshold")
+    if "--test" in sys.argv:
+        lines = ["🏆 Top moments, last 24 hours (main lane):"]
+        for i, c in enumerate(cands[:10], 1):
+            lines.append(f"{i}. {c['_name']}: {c['_clippers']} clippers · {c['_views']:,} views · "
+                         f"{c['_age'] / 60:.1f}h ago · \"{c['title'][:40]}\"\n   {c['url']}")
+        tg_text("\n".join(lines) if cands else "🏆 No moments found in the last 24 hours.")
     sent = 0
     for c in cands:
         if sent >= CFG.get("max_per_run", 2):
@@ -330,9 +368,13 @@ def main():
             dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                         "-of", "csv=p=0", raw], capture_output=True, text=True).stdout.strip())
             words = transcribe(wav)
-            start, end = pick_window(dur, loudest_moment(wav), words, c.get("_rule"))
+            peak = loudest_moment(wav)
+            if c.get("_source") == "recording":
+                peak = min(max(peak, 15.0), 30.0)         # the Clip press was at 25 s: keep the cut around it
+            start, end = pick_window(dur, peak, words, c.get("_rule"))
             ass = f"{WORK}/{c['id']}.ass"
-            write_ass(ass, clean_hook(c["title"], c["_name"]), words, start, end)
+            c["_hook"] = clean_hook(c["title"], c["_name"], words, start, end, peak)
+            write_ass(ass, c["_hook"], words, start, end)
             out = f"{WORK}/{c['_login']}_{c['id'][:20]}.mp4"
             render(raw, start, end, ass, out)
             send(out, c)
