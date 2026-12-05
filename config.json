@@ -5,7 +5,7 @@
   "after_press": 10,
   "lookback_hours": 1.5,
   "max_age_min": 60,
-  "max_per_run": 3,
+  "max_per_run": 6,
   "min_len": 8,
   "max_len": 12,
   "whisper_model": "small.en",
