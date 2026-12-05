@@ -11,7 +11,7 @@
   "whisper_model": "small.en",
   "tiers": {
     "mega": {
-      "min_clippers": 5,
+      "min_clippers": 4,
       "min_views_per_min": 40,
       "min_views": 150,
       "note": "MAIN LANE: Kai's circle and the biggest US streamers (post these on NoSkip)",
@@ -39,7 +39,7 @@
       ]
     },
     "big": {
-      "min_clippers": 7,
+      "min_clippers": 5,
       "min_views_per_min": 20,
       "min_views": 80,
       "note": "big US variety, IRL and women streamers",
@@ -82,7 +82,7 @@
       ]
     },
     "fortnite": {
-      "min_clippers": 6,
+      "min_clippers": 4,
       "min_views_per_min": 15,
       "min_views": 60,
       "note": "Fortnite pros and creators",
@@ -105,7 +105,7 @@
       ]
     },
     "uk": {
-      "min_clippers": 4,
+      "min_clippers": 3,
       "min_views_per_min": 6,
       "min_views": 30,
       "note": "UK streamers: research for Self Made UK, don't post on NoSkip",
@@ -133,7 +133,7 @@
       ]
     },
     "reach": {
-      "min_clippers": 4,
+      "min_clippers": 3,
       "min_views_per_min": 5,
       "min_views": 25,
       "note": "Reach campaign: YouTube-only leftovers",
@@ -146,12 +146,12 @@
   "categories": [
     {
       "name": "Fortnite",
-      "min_clippers": 4,
+      "min_clippers": 3,
       "min_views_per_min": 80,
       "min_views": 400,
       "min_len": 12,
       "max_len": 15
     }
   ],
-  "_calibration": "Set from the 7-day calibration on 5 Dec 2026. Mega loosened to 5 for growth (about 10/day)."
+  "_calibration": "Re-calibrated 5 Dec 2026 after the grouping fix (distinct clippers, 30 s moments). Mega ~7/day, others ~2-4/day, Fortnite category fires only on big events."
 }
