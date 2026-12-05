@@ -54,6 +54,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
         run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }} ${{ github.event.inputs.test == 'true' && '--test' || '' }}
       - name: Remember which clips were sent
         if: always()
