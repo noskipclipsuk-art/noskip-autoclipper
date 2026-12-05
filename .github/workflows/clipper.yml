@@ -17,6 +17,22 @@ on:
         description: "Test: make one Short from the best moment of the last 24 hours"
         type: boolean
         default: false
+      niche:
+        description: "Niche finder: rank streamers by clip demand vs how many people clip them (no clips sent)"
+        type: boolean
+        default: false
+      clip_url:
+        description: "Make this clip: paste a Twitch clip link (leave empty for normal runs)"
+        type: string
+        default: ""
+      clip_hook:
+        description: "Hook text for that clip (optional, e.g. Kai finds out Captain X is DRAKE)"
+        type: string
+        default: ""
+      clip_short:
+        description: "Short cut (10-15 s). Untick for the full 45 s version"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -55,8 +71,11 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_WEBHOOKS: ${{ secrets.DISCORD_WEBHOOKS }}
+          CLIP_URL: ${{ github.event.inputs.clip_url }}
+          CLIP_HOOK: ${{ github.event.inputs.clip_hook }}
+          CLIP_SHORT: ${{ github.event.inputs.clip_short }}
           GH_TOKEN: ${{ github.token }}
-        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }} ${{ github.event.inputs.test == 'true' && '--test' || '' }}
+        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }} ${{ github.event.inputs.test == 'true' && '--test' || '' }} ${{ github.event.inputs.niche == 'true' && '--niche' || '' }}
       - name: Remember which clips were sent
         if: always()
         run: |
