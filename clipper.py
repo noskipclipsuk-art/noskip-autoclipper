@@ -1,6 +1,6 @@
 """NoSkip auto-clipper.
 
-Every run: finds Twitch clips that are taking off for the streamers in config.json,
+Every run: finds moments lots of Twitch viewers are clipping (and clips taking off) for the streamers in config.json,
 cuts the best 8-12 seconds, renders a captioned 9:16 Short and sends it to Discord (or Telegram).
 Keys come from GitHub Secrets (never put them in this file).
 """
@@ -61,9 +61,38 @@ def watch_list():
     return out
 
 
+def clip_end_key(c):
+    """Where in the stream the Clip button was pressed. Clips of the same moment end at about the same point."""
+    if c.get("video_id") and c.get("vod_offset") is not None:
+        return ("vod", c["video_id"], float(c["vod_offset"]) + float(c.get("duration") or 30))
+    made = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+    return ("time", c["broadcaster_id"], made.timestamp())
+
+
+def group_moments(clips, gap=25.0):
+    """Group clips whose end points are within `gap` seconds: one group = one moment, len = people who clipped it."""
+    keyed = sorted(((clip_end_key(c), c) for c in clips), key=lambda kc: (kc[0][0], kc[0][1], kc[0][2]))
+    groups, cur, last = [], [], None
+    for k, c in keyed:
+        if last and (k[0], k[1]) == (last[0], last[1]) and k[2] - last[2] <= gap:
+            cur.append((k, c))
+        else:
+            if cur:
+                groups.append(cur)
+            cur = [(k, c)]
+        last = k
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def moment_id(k):
+    return f"{k[0]}:{k[1]}:{int(k[2] // 60)}"            # same stream + same minute = same moment
+
+
 def find_candidates(tok, seen):
     now = dt.datetime.now(dt.timezone.utc)
-    since = (now - dt.timedelta(hours=CFG.get("lookback_hours", 3))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (now - dt.timedelta(hours=CFG.get("lookback_hours", 1.5))).strftime("%Y-%m-%dT%H:%M:%SZ")
     wl = watch_list()
     users, live = [], {}
     for batch in chunks(list(wl)):
@@ -72,37 +101,66 @@ def find_candidates(tok, seen):
             live[s["user_login"].lower()] = s["viewer_count"]
     max_age = CFG.get("max_age_min", 60)
 
-    def add(c, rule, login, name, cands):
-        if c["id"] in seen or c["view_count"] < rule["min_views"]:
+    def judge(group, rule, login, name, cands):
+        clips = [c for _, c in group]
+        k_end = max(k[2] for k, _ in group)
+        mid = moment_id(group[-1][0])
+        if mid in seen or any(c["id"] in seen for c in clips):
             return
-        made = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
-        age_min = max(1.0, (now - made).total_seconds() / 60)
-        vpm = c["view_count"] / age_min                    # views per minute since the clip was made
-        if age_min > max_age or vpm < rule["min_views_per_min"]:
+        made = [dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) for c in clips]
+        age_min = max(1.0, (now - min(made)).total_seconds() / 60)
+        if age_min > max_age:
             return
-        viewers = live.get(login) or c.get("_viewers") or 0
-        # rank by speed, adjusted for audience size: a fast clip on a small stream can beat a slow one on a giant
-        score = vpm / max(1.0, viewers / 10000) ** 0.5
-        c.update(_age=age_min, _vpm=vpm, _score=score, _login=login, _name=name, _live=login in live)
-        cands.append(c)
+        n = len(clips)
+        views = sum(c["view_count"] for c in clips)
+        vpm = views / age_min
+        best = max(clips, key=lambda c: c["view_count"])
+        clipped = n >= rule.get("min_clippers", 3)
+        fast = best["view_count"] >= rule["min_views"] and vpm >= rule["min_views_per_min"]
+        if not (clipped or fast):
+            return
+        viewers = live.get(login, 0)
+        # main signal: how many people clipped it; backup: how fast the clips are being watched (audience-adjusted)
+        score = n * 25 + vpm / max(1.0, viewers / 10000) ** 0.5
+        cands.append(dict(best, _age=age_min, _vpm=vpm, _views=views, _clippers=n, _score=score, _login=login,
+                          _name=name, _live=login in live, _rule=rule, _moment=mid, _ids=[c["id"] for c in clips],
+                          _vod_end=k_end if group[-1][0][0] == "vod" else None))
 
     cands = []
-    # every streamer on the list: clips made in the lookback window
     for u in users:
         login = u["login"].lower()
-        for c in helix(tok, "clips", {"broadcaster_id": u["id"], "started_at": since, "first": "20"}):
-            add(c, wl[login], login, u["display_name"], cands)
-    # whole categories (e.g. Fortnite): the biggest clips from anyone streaming it
+        clips = helix(tok, "clips", {"broadcaster_id": u["id"], "started_at": since, "first": "100"})
+        for g in group_moments(clips):
+            judge(g, wl[login], login, u["display_name"], cands)
     for cat in CFG.get("categories", []):
         games = helix(tok, "games", {"name": cat["name"]})
         if not games:
             continue
-        for c in helix(tok, "clips", {"game_id": games[0]["id"], "started_at": since, "first": "50"}):
-            login = c["broadcaster_name"].lower().replace(" ", "")
-            add(c, cat, login, c["broadcaster_name"], cands)
-    # de-duplicate (a clip can appear twice) and rank by how fast it's taking off
-    uniq = {c["id"]: c for c in cands}
+        clips = helix(tok, "clips", {"game_id": games[0]["id"], "started_at": since, "first": "100"})
+        for g in group_moments(clips):
+            c0 = g[0][1]
+            login = c0["broadcaster_name"].lower().replace(" ", "")
+            if login in wl:
+                continue                                  # already judged with its own tier rules
+            judge(g, cat, login, c0["broadcaster_name"], cands)
+    uniq = {c["_moment"]: c for c in sorted(cands, key=lambda c: c["_score"])}
     return sorted(uniq.values(), key=lambda c: c["_score"], reverse=True)
+
+
+def download_moment(c, raw):
+    """Grab the stream recording around the moment: 25 s before the Clip press and 10 s after, so the reaction is in.
+    Falls back to the clip itself if the recording isn't available."""
+    if c.get("_vod_end") and c.get("video_id"):
+        a, b = max(0.0, c["_vod_end"] - 25), c["_vod_end"] + 10
+        r = subprocess.run(["yt-dlp", "-q", "--no-warnings", "-f", "best[height<=1080]/best",
+                            "--download-sections", f"*{a:.0f}-{b:.0f}", "-o", raw,
+                            f"https://www.twitch.tv/videos/{c['video_id']}"], capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(raw) and os.path.getsize(raw) > 100_000:
+            return "recording"
+        if os.path.exists(raw):
+            os.remove(raw)
+    sh(["yt-dlp", "-q", "--no-warnings", "-f", "best[height<=1080]/best", "-o", raw, c["url"]])
+    return "clip"
 
 
 # ---------------- picking the best seconds ----------------
@@ -127,9 +185,11 @@ def transcribe(path):
     return [{"w": w.word.strip(), "s": w.start, "e": w.end} for s in segs for w in (s.words or []) if w.word.strip()]
 
 
-def pick_window(dur, peak, words):
-    lo, hi = CFG.get("min_len", 8), CFG.get("max_len", 12)
-    start, end = max(0.0, peak - 6.5), min(dur, peak + 4.0)
+def pick_window(dur, peak, words, rule=None):
+    rule = rule or {}
+    lo, hi = rule.get("min_len", CFG.get("min_len", 8)), rule.get("max_len", CFG.get("max_len", 12))
+    before_peak = hi * 0.6                                # most of the clip is the build-up, the rest the reaction
+    start, end = max(0.0, peak - before_peak), min(dur, peak + (hi - before_peak))
     if end - start < lo:
         start = max(0.0, end - lo)
     # snap to word edges so we never cut someone off mid-word
@@ -217,7 +277,7 @@ def render(raw, start, end, ass, out):
 def send(video, c):
     tags = " ".join(f"#{t}" for t in [c["_login"], "streamer", "twitch"])
     cap = (f"🔥 {c['_name']}: {c['title']}\n"
-           f"{c['view_count']:,} clip views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)" + (" · LIVE NOW" if c["_live"] else "") + "\n"
+           f"✂️ {c['_clippers']} people clipped this · {c['_views']:,} views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)" + (" · LIVE NOW" if c["_live"] else "") + "\n"
            f"{c['url']}\n\n"
            f"Caption idea:\n{c['title']} 😭 {tags}\n"
            f"(Campaign clip? add the campaign tags and #ad at the end.)")
@@ -250,23 +310,24 @@ def main():
     for c in cands:
         if sent >= CFG.get("max_per_run", 2):
             break
-        seen.add(c["id"])
+        seen.add(c["_moment"])
+        seen.update(c["_ids"])
         try:
             raw = f"{WORK}/{c['id']}.mp4"
-            sh(["yt-dlp", "-q", "--no-warnings", "-f", "best[height<=1080]/best", "-o", raw, c["url"]])
+            c["_source"] = download_moment(c, raw)
             wav = f"{WORK}/{c['id']}.wav"
             sh(["ffmpeg", "-y", "-i", raw, "-ac", "1", "-ar", "16000", wav])
             dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                         "-of", "csv=p=0", raw], capture_output=True, text=True).stdout.strip())
             words = transcribe(wav)
-            start, end = pick_window(dur, loudest_moment(wav), words)
+            start, end = pick_window(dur, loudest_moment(wav), words, c.get("_rule"))
             ass = f"{WORK}/{c['id']}.ass"
             write_ass(ass, clean_hook(c["title"], c["_name"]), words, start, end)
             out = f"{WORK}/{c['_login']}_{c['id'][:20]}.mp4"
             render(raw, start, end, ass, out)
             send(out, c)
             sent += 1
-            print(f"sent: {c['_name']} | {c['title']} | {c['view_count']} views")
+            print(f"sent: {c['_name']} | {c['title']} | {c['_clippers']} clippers | {c['_views']} views | from {c['_source']}")
         except Exception as e:
             print("failed:", c.get("url"), e)
             traceback.print_exc()
@@ -275,6 +336,63 @@ def main():
     if "--hello" in sys.argv:
         tg_text(f"Auto-clipper is running ✅ Watching {len(watch_list())} streamers + {len(CFG.get('categories', []))} category. {len(cands)} clips over threshold right now.")
 
+# ---------------- calibrate: measure real clipping patterns to set thresholds ----------------
+def helix_all(tok, path, params, limit=500):
+    out, cursor = [], None
+    while len(out) < limit:
+        p = dict(params, first="100")
+        if cursor:
+            p["after"] = cursor
+        r = requests.get("https://api.twitch.tv/helix/" + path, params=p, timeout=30,
+                         headers={"Client-Id": CID, "Authorization": f"Bearer {tok}"})
+        r.raise_for_status()
+        j = r.json()
+        out += j["data"]
+        cursor = (j.get("pagination") or {}).get("cursor")
+        if not cursor or not j["data"]:
+            break
+    return out
+
+
+def calibrate(days=7, target_per_day=(3, 6)):
+    tok = twitch_token()
+    now = dt.datetime.now(dt.timezone.utc)
+    since = (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ks = list(range(2, 13))
+    report = [f"📊 Clipping patterns, last {days} days (moments per day with at least N people clipping)"]
+    groups = {name: t["logins"] for name, t in CFG.get("tiers", {}).items()}
+    for name, logins in groups.items():
+        counts = {k: 0 for k in ks}
+        for batch in chunks([l.lower() for l in logins]):
+            for u in helix(tok, "users", [("login", l) for l in batch]):
+                clips = helix_all(tok, "clips", {"broadcaster_id": u["id"], "started_at": since})
+                for g in group_moments(clips):
+                    for k in ks:
+                        counts[k] += len(g) >= k
+        per_day = {k: counts[k] / days for k in ks}
+        lo, hi = target_per_day
+        pick = next((k for k in ks if per_day[k] <= hi), ks[-1])
+        line = " ".join(f"{k}:{per_day[k]:.1f}" for k in ks)
+        report.append(f"\n{name.upper()} ({len(logins)} streamers)\n{line}\n→ suggested min_clippers: {pick} "
+                      f"(about {per_day[pick]:.1f} moments/day; now set to {CFG['tiers'][name].get('min_clippers')})")
+    for cat in CFG.get("categories", []):
+        games = helix(tok, "games", {"name": cat["name"]})
+        if not games:
+            continue
+        clips = helix_all(tok, "clips", {"game_id": games[0]["id"], "started_at": since}, limit=1000)
+        counts = {k: sum(len(g) >= k for g in group_moments(clips)) / days for k in ks}
+        pick = next((k for k in ks if counts[k] <= target_per_day[1]), ks[-1])
+        report.append(f"\n{cat['name'].upper()} CATEGORY (top 1,000 clips)\n" + " ".join(f"{k}:{counts[k]:.1f}" for k in ks)
+                      + f"\n→ suggested min_clippers: {pick} (now set to {cat.get('min_clippers')})")
+    msg = "\n".join(report)
+    print(msg)
+    for i in range(0, len(msg), 1900):
+        tg_text(msg[i:i + 1900])
+
+
 
 if __name__ == "__main__":
-    main()
+    if "--calibrate" in sys.argv:
+        calibrate()
+    else:
+        main()

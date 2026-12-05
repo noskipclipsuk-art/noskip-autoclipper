@@ -1,5 +1,5 @@
 {
-  "_how_it_works": "A clip qualifies when it is under max_age_min minutes old, has at least min_views, and is gaining at least min_views_per_min views a minute. Qualifying clips are ranked by speed, adjusted for how big the streamer's live audience is, so a fast clip on a smaller stream can beat a slow one on a giant stream.",
+  "_how_it_works": "Clips of the same moment end at about the same point in the stream, so the bot groups them and counts how many people clipped each moment. A moment qualifies if it is under max_age_min minutes old and EITHER at least min_clippers people clipped it OR its clips are gaining min_views_per_min views a minute (with at least min_views on the top clip). Moments are ranked mostly by number of clippers, then by view speed adjusted for audience size. Footage is taken from the stream recording: 25 s before the Clip press and 10 s after, so the reaction is included.",
   "lookback_hours": 1.5,
   "max_age_min": 60,
   "max_per_run": 3,
@@ -8,6 +8,7 @@
   "whisper_model": "small.en",
   "tiers": {
     "mega": {
+      "min_clippers": 5,
       "min_views_per_min": 40,
       "min_views": 150,
       "note": "biggest US streamers and Kai's circle",
@@ -35,6 +36,7 @@
       ]
     },
     "big": {
+      "min_clippers": 4,
       "min_views_per_min": 20,
       "min_views": 80,
       "note": "big US variety, IRL and women streamers",
@@ -77,6 +79,7 @@
       ]
     },
     "fortnite": {
+      "min_clippers": 3,
       "min_views_per_min": 15,
       "min_views": 60,
       "note": "Fortnite pros and creators",
@@ -99,6 +102,7 @@
       ]
     },
     "uk": {
+      "min_clippers": 2,
       "min_views_per_min": 6,
       "min_views": 30,
       "note": "UK streamers, fits Self Made UK",
@@ -126,6 +130,7 @@
       ]
     },
     "reach": {
+      "min_clippers": 2,
       "min_views_per_min": 5,
       "min_views": 25,
       "note": "Reach campaign (lower bar so you never miss one)",
@@ -138,8 +143,11 @@
   "categories": [
     {
       "name": "Fortnite",
+      "min_clippers": 6,
       "min_views_per_min": 80,
-      "min_views": 400
+      "min_views": 400,
+      "min_len": 12,
+      "max_len": 15
     }
   ]
 }
