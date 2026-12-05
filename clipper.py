@@ -101,6 +101,9 @@ def moment_id(k):
     return f"{k[0]}:{k[1]}:{int(k[2] // 60)}"            # same stream + same minute = same moment
 
 
+LIVE_NOW = {}
+
+
 def find_candidates(tok, seen):
     now = dt.datetime.now(dt.timezone.utc)
     since = (now - dt.timedelta(hours=CFG.get("lookback_hours", 1.5))).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -111,6 +114,8 @@ def find_candidates(tok, seen):
         for s in helix(tok, "streams", [("user_login", l) for l in batch] + [("first", "100")]):
             live[s["user_login"].lower()] = s["viewer_count"]
     max_age = CFG.get("max_age_min", 60)
+    LIVE_NOW.clear()
+    LIVE_NOW.update(live)
 
     def judge(group, rule, login, name, cands):
         clips = [c for _, c in group]
@@ -464,6 +469,26 @@ def tg_text(msg):
 
 
 # ---------------- main ----------------
+def hourly_status(state):
+    """Once an hour: how many watched streamers are live, with the main lane named."""
+    if not CFG.get("hourly_status", True):
+        return
+    hour = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H")
+    if state.get("last_status_hour") == hour:
+        return
+    state["last_status_hour"] = hour
+    wl = watch_list()
+    tiers = {}
+    for login, viewers in sorted(LIVE_NOW.items(), key=lambda x: -x[1]):
+        tier = wl.get(login, {}).get("_tier", "other")
+        tiers.setdefault(tier, []).append(f"{login} ({viewers / 1000:.0f}k)" if viewers >= 1000 else login)
+    main = tiers.get("mega", [])
+    others = ", ".join(f"{t} {len(v)}" for t, v in tiers.items() if t != "mega")
+    tg_text(f"🟢 {len(LIVE_NOW)}/{len(wl)} watched streamers live"
+            + (f"\nMain lane: {', '.join(main)}" if main else "\nMain lane: nobody live")
+            + (f"\nOthers: {others}" if others else ""))
+
+
 def heartbeat(state):
     """Once a day (first run after HEARTBEAT_HOUR UTC): a short 'still running' message with yesterday's numbers."""
     now = dt.datetime.now(dt.timezone.utc)
@@ -542,6 +567,7 @@ def main():
             traceback.print_exc()
     if "--test" not in sys.argv:
         heartbeat(state)
+        hourly_status(state)
         state["seen"] = list(seen)[-3000:]
         json.dump(state, open(STATE_FILE, "w"))
     elif not sent:
