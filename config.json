@@ -1,5 +1,8 @@
 {
-  "_how_it_works": "Clips of the same moment end at about the same point in the stream, so the bot groups them and counts how many people clipped each moment. A moment qualifies if it is under max_age_min minutes old and EITHER at least min_clippers people clipped it OR its clips are gaining min_views_per_min views a minute (with at least min_views on the top clip). Moments are ranked mostly by number of clippers, then by view speed adjusted for audience size. Footage is taken from the stream recording: 25 s before the Clip press and 10 s after, so the reaction is included.",
+  "_how_it_works": "Clips of the same moment end at about the same point in the stream, so the bot groups them and counts how many people clipped each moment. A moment qualifies if it is under max_age_min minutes old and EITHER at least min_clippers people clipped it OR its clips are gaining min_views_per_min views a minute (with at least min_views on the top clip). Moments are ranked mostly by number of clippers, then by view speed adjusted for audience size. Footage is taken from the stream recording: before_press seconds before the Clip press and after_press after, so the reaction is included.",
+  "full_length": true,
+  "before_press": 35,
+  "after_press": 10,
   "lookback_hours": 1.5,
   "max_age_min": 60,
   "max_per_run": 3,

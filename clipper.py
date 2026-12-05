@@ -154,10 +154,11 @@ def find_candidates(tok, seen):
 
 
 def download_moment(c, raw):
-    """Grab the stream recording around the moment: 25 s before the Clip press and 10 s after, so the reaction is in.
+    """Grab the stream recording around the moment: before_press seconds before the Clip press and after_press after.
     Falls back to the clip itself if the recording isn't available."""
     if c.get("_vod_end") and c.get("video_id"):
-        a, b = max(0.0, c["_vod_end"] - 25), c["_vod_end"] + 10
+        before, after = CFG.get("before_press", 35), CFG.get("after_press", 10)
+        a, b = max(0.0, c["_vod_end"] - before), c["_vod_end"] + after
         r = subprocess.run(["yt-dlp", "-q", "--no-warnings", "-f", "best[height<=1080]/best",
                             "--download-sections", f"*{a:.0f}-{b:.0f}", "-o", raw,
                             f"https://www.twitch.tv/videos/{c['video_id']}"], capture_output=True, text=True)
@@ -338,11 +339,48 @@ def face_crop_x(raw, start, end):
     return cx
 
 
+def motion_crop_x(raw, start, end):
+    """Where the action is. If most movement sits in one 9:16-wide band (a person moving in an IRL stream),
+    return the source x to centre a full-screen crop there. Spread-out movement (gameplay) returns None."""
+    try:
+        import cv2
+    except ImportError:
+        return None
+    cap = cv2.VideoCapture(raw)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    sw = cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920
+    prof, prev = None, None
+    t = start
+    while t < end:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(t * fps))
+        ok, fr = cap.read()
+        if not ok:
+            break
+        g = cv2.GaussianBlur(cv2.cvtColor(cv2.resize(fr, (320, 180)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        g[:30, 230:] = 0                                  # ignore the chat/alerts corner
+        if prev is not None:
+            col = (cv2.absdiff(g, prev) > 18).sum(axis=0).astype(float)
+            prof = col if prof is None else prof + col
+        prev = g
+        t += 0.25
+    cap.release()
+    if prof is None or prof.sum() < 50:
+        return None
+    bw = int(180 * 9 / 16)                                # 9:16 band width at 320x180
+    sums = [prof[i:i + bw].sum() for i in range(0, 320 - bw + 1)]
+    i = int(max(range(len(sums)), key=lambda k: sums[k]))
+    if sums[i] / prof.sum() < 0.55:                       # action spread across the screen: show it all
+        return None
+    return (i + bw / 2) / 320 * sw
+
+
 def render(raw, start, end, ass, out):
     d = end - start
     cx = face_crop_x(raw, start, end)
+    if cx is None:
+        cx = motion_crop_x(raw, start, end)
     if cx is not None:
-        # full-screen 9:16 crop centred on the person
+        # full-screen 9:16 crop centred on the person / the action
         vf = (f"[0:v]crop='min(iw,ih*9/16)':ih:'max(0,min(iw-ih*9/16,{cx:.0f}-ih*9/32))':0,"
               f"scale={W}:{H},ass={ass}:fontsdir={FONTS},format=yuv420p[v]")
     else:
@@ -353,27 +391,60 @@ def render(raw, start, end, ass, out):
     sh(["ffmpeg", "-y", "-ss", f"{start:.2f}", "-t", f"{d:.2f}", "-i", raw,
         "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-r", "30",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "4500k", "-bufsize", "9000k", "-c:a", "aac", "-b:a", "160k",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "6000k", "-bufsize", "12000k", "-c:a", "aac", "-b:a", "160k",
         "-movflags", "+faststart", out])
     return "crop" if cx is not None else "fit"
 
 
 # ---------------- sending (Discord webhook, or Telegram) ----------------
+def publish(video):
+    """Upload to the repo's 'clips' release (full quality) and return the download link. Keeps the newest 60."""
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo or not os.environ.get("GH_TOKEN"):
+        return None
+    run = lambda *a: subprocess.run(["gh", "release", *a, "-R", repo], capture_output=True, text=True)
+    if run("view", "clips").returncode:
+        run("create", "clips", "--title", "Auto-clipper clips", "--notes", "Clips made by the auto-clipper.")
+    r = run("upload", "clips", video, "--clobber")
+    if r.returncode:
+        print("release upload failed:", r.stderr[-300:])
+        return None
+    try:
+        assets = json.loads(run("view", "clips", "--json", "assets").stdout)["assets"]
+        for a in sorted(assets, key=lambda a: a["createdAt"])[:-60]:
+            run("delete-asset", "clips", a["name"], "-y")
+    except Exception:
+        pass
+    return f"https://github.com/{repo}/releases/download/clips/{os.path.basename(video)}"
+
+
 def send(video, c):
     tags = " ".join(f"#{t}" for t in [c["_login"], "streamer", "twitch"])
     cap = (f"🔥 {c['_name']}: {c['title']}\n"
-           f"✂️ {c['_clippers']} people clipped this · {c['_views']:,} views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)" + (" · LIVE NOW" if c["_live"] else "") + "\n"
-           f"{c['url']}\n\n"
+           f"✂️ {c['_clippers']} people clipped this · {c['_views']:,} views in {c['_age']:.0f} min ({c['_vpm']:.0f}/min)"
+           + (" · LIVE NOW" if c["_live"] else "") + "\n"
+           f"Twitch clip: {c['url']}\n\n"
            f"Caption idea:\n{c.get('_hook', c['title']).strip(chr(34))} 😭 {tags}\n"
            f"(Campaign clip? add the campaign tags and #ad at the end.)")
+    small = os.path.getsize(video) < 9.5 * 1024 * 1024
+    link = None if small else publish(video)
+    if link:
+        cap = f"🎬 Full-quality video ({os.path.getsize(video) / 1e6:.0f} MB): {link}\n" + cap
     with open(video, "rb") as f:
         if DISCORD:
-            r = requests.post(DISCORD, timeout=120, data={"content": cap[:1900]},
-                              files={"file": (os.path.basename(video), f, "video/mp4")})
+            if small:
+                r = requests.post(DISCORD, timeout=120, data={"content": cap[:1900]},
+                                  files={"file": (os.path.basename(video), f, "video/mp4")})
+            else:
+                r = requests.post(DISCORD, timeout=60, json={"content": cap[:1900]})
         else:
-            r = requests.post(f"https://api.telegram.org/bot{TG}/sendVideo", timeout=120,
-                              data={"chat_id": CHAT, "caption": cap[:1024], "supports_streaming": "true"},
-                              files={"video": f})
+            if small:
+                r = requests.post(f"https://api.telegram.org/bot{TG}/sendVideo", timeout=120,
+                                  data={"chat_id": CHAT, "caption": cap[:1024], "supports_streaming": "true"},
+                                  files={"video": f})
+            else:
+                r = requests.post(f"https://api.telegram.org/bot{TG}/sendMessage", timeout=60,
+                                  data={"chat_id": CHAT, "text": cap[:4000]})
     r.raise_for_status()
 
 
@@ -419,9 +490,13 @@ def main():
                                         "-of", "csv=p=0", raw], capture_output=True, text=True).stdout.strip())
             words = transcribe(wav)
             peak = loudest_moment(wav)
-            if c.get("_source") == "recording":
-                peak = min(max(peak, 15.0), 30.0)         # the Clip press was at 25 s: keep the cut around it
-            start, end = pick_window(dur, peak, words, c.get("_rule"))
+            if CFG.get("full_length", True):
+                start, end = 0.0, dur                     # you choose the cut yourself in CapCut
+            else:
+                if c.get("_source") == "recording":
+                    press = CFG.get("before_press", 35)
+                    peak = min(max(peak, press - 10), press + 5)
+                start, end = pick_window(dur, peak, words, c.get("_rule"))
             ass = f"{WORK}/{c['id']}.ass"
             c["_hook"] = clean_hook(c["title"], c["_name"], words, start, end, peak)
             write_ass(ass, c["_hook"], words, start, end)
