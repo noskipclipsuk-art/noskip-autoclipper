@@ -21,6 +21,10 @@ CSEC = os.environ["TWITCH_CLIENT_SECRET"]
 TG = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 DISCORD = os.environ.get("DISCORD_WEBHOOK", "")
+try:                                                      # optional: one Discord chat per lane
+    WEBHOOKS = json.loads(os.environ.get("DISCORD_WEBHOOKS") or "{}")
+except ValueError:
+    WEBHOOKS = {}
 CFG = json.load(open("config.json"))
 STATE_FILE = "state.json"
 WORK = "/tmp/clipper"
@@ -56,7 +60,8 @@ def chunks(xs, n=100):
 def watch_list():
     """login -> its tier settings from config.json."""
     out = {}
-    for tier in CFG.get("tiers", {}).values():
+    for name, tier in CFG.get("tiers", {}).items():
+        tier["_tier"] = name
         for login in tier["logins"]:
             out[login.lower()] = tier
     return out
@@ -139,6 +144,7 @@ def find_candidates(tok, seen):
         for g in group_moments(clips):
             judge(g, wl[login], login, u["display_name"], cands)
     for cat in CFG.get("categories", []):
+        cat["_tier"] = cat.get("chat", "events")
         games = helix(tok, "games", {"name": cat["name"]})
         if not games:
             continue
@@ -430,13 +436,14 @@ def send(video, c):
     link = None if small else publish(video)
     if link:
         cap = f"🎬 Full-quality video ({os.path.getsize(video) / 1e6:.0f} MB): {link}\n" + cap
+    hook = WEBHOOKS.get((c.get("_rule") or {}).get("_tier", ""), "") or WEBHOOKS.get("default", "") or DISCORD
     with open(video, "rb") as f:
-        if DISCORD:
+        if hook:
             if small:
-                r = requests.post(DISCORD, timeout=120, data={"content": cap[:1900]},
+                r = requests.post(hook, timeout=120, data={"content": cap[:1900]},
                                   files={"file": (os.path.basename(video), f, "video/mp4")})
             else:
-                r = requests.post(DISCORD, timeout=60, json={"content": cap[:1900]})
+                r = requests.post(hook, timeout=60, json={"content": cap[:1900]})
         else:
             if small:
                 r = requests.post(f"https://api.telegram.org/bot{TG}/sendVideo", timeout=120,
@@ -449,8 +456,9 @@ def send(video, c):
 
 
 def tg_text(msg):
-    if DISCORD:
-        requests.post(DISCORD, timeout=30, json={"content": msg[:1900]})
+    hook = WEBHOOKS.get("default", "") or DISCORD
+    if hook:
+        requests.post(hook, timeout=30, json={"content": msg[:1900]})
     else:
         requests.post(f"https://api.telegram.org/bot{TG}/sendMessage", timeout=30, data={"chat_id": CHAT, "text": msg[:4000]})
 
@@ -581,6 +589,7 @@ def calibrate(days=7, target_per_day=(3, 6)):
         report.append(f"\n{name.upper()} ({len(logins)} streamers)\n{line}\n→ suggested min_clippers: {pick} "
                       f"(about {per_day[pick]:.1f} moments/day; now set to {CFG['tiers'][name].get('min_clippers')})")
     for cat in CFG.get("categories", []):
+        cat["_tier"] = cat.get("chat", "events")
         games = helix(tok, "games", {"name": cat["name"]})
         if not games:
             continue

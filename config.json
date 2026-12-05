@@ -87,7 +87,6 @@
       "min_views": 60,
       "note": "Fortnite pros and creators",
       "logins": [
-        "typicalgamer",
         "ninja",
         "tfue",
         "bugha",
@@ -151,7 +150,8 @@
       "min_views_per_min": 80,
       "min_views": 400,
       "min_len": 12,
-      "max_len": 15
+      "max_len": 15,
+      "chat": "events"
     }
   ],
   "_calibration": "Re-calibrated 5 Dec 2026 after the grouping fix (distinct clippers, 30 s moments). Mega ~7/day, others ~2-4/day, Fortnite category fires only on big events.",
