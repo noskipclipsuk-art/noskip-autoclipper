@@ -13,6 +13,10 @@ on:
         description: "Measure the last 7 days of clipping and suggest thresholds (no clips sent)"
         type: boolean
         default: false
+      test:
+        description: "Test: make one Short from the best moment of the last 24 hours"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,11 +54,12 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }}
+        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }} ${{ github.event.inputs.test == 'true' && '--test' || '' }}
       - name: Remember which clips were sent
         if: always()
         run: |
           git config user.name "autoclipper"
           git config user.email "autoclipper@users.noreply.github.com"
+          touch state.json
           git add state.json
           git diff --cached --quiet || (git commit -q -m "update seen clips" && git push -q)
