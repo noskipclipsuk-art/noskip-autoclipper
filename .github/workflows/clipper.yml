@@ -1,0 +1,56 @@
+name: autoclipper
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      hello:
+        description: "Send a test message"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autoclipper
+  cancel-in-progress: false
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: clipper-cache-v1
+      - name: Install tools
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
+          pip install -q -U yt-dlp faster-whisper requests numpy
+          mkdir -p fonts
+          wget -q -O fonts/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf
+          wget -q -O fonts/Poppins-Bold.ttf https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Bold.ttf
+      - name: Find and render clips
+        env:
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }}
+      - name: Remember which clips were sent
+        if: always()
+        run: |
+          git config user.name "autoclipper"
+          git config user.email "autoclipper@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -q -m "update seen clips" && git push -q)
