@@ -153,5 +153,6 @@
       "max_len": 15
     }
   ],
-  "_calibration": "Re-calibrated 5 Dec 2026 after the grouping fix (distinct clippers, 30 s moments). Mega ~7/day, others ~2-4/day, Fortnite category fires only on big events."
+  "_calibration": "Re-calibrated 5 Dec 2026 after the grouping fix (distinct clippers, 30 s moments). Mega ~7/day, others ~2-4/day, Fortnite category fires only on big events.",
+  "heartbeat_hour_utc": 9
 }

@@ -456,6 +456,28 @@ def tg_text(msg):
 
 
 # ---------------- main ----------------
+def heartbeat(state):
+    """Once a day (first run after HEARTBEAT_HOUR UTC): a short 'still running' message with yesterday's numbers."""
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.date().isoformat()
+    if now.hour < CFG.get("heartbeat_hour_utc", 9) or state.get("last_heartbeat") == today:
+        return
+    day_ago = now - dt.timedelta(hours=24)
+    recent = lambda xs: [x for x in xs if dt.datetime.fromisoformat(x[0] if isinstance(x, list) else x) > day_ago]
+    sent = recent(state.get("sent_log", []))
+    fails = recent(state.get("fail_log", []))
+    who = {}
+    for _, name in sent:
+        who[name] = who.get(name, 0) + 1
+    top = ", ".join(f"{n} ({k})" for n, k in sorted(who.items(), key=lambda x: -x[1])[:5])
+    tg_text(f"✅ Auto-clipper still running · {len(sent)} moments sent in the last 24h"
+            + (f" · {top}" if top else "") + (f" · ⚠️ {len(fails)} failed" if fails else ""))
+    state["last_heartbeat"] = today
+    week = now - dt.timedelta(days=7)
+    state["sent_log"] = [x for x in state.get("sent_log", []) if dt.datetime.fromisoformat(x[0]) > week]
+    state["fail_log"] = [x for x in state.get("fail_log", []) if dt.datetime.fromisoformat(x) > week]
+
+
 def main():
     state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {"seen": []}
     seen = set(state["seen"])
@@ -504,11 +526,14 @@ def main():
             c["_layout"] = render(raw, start, end, ass, out)
             send(out, c)
             sent += 1
+            state.setdefault("sent_log", []).append([dt.datetime.now(dt.timezone.utc).isoformat(), c["_name"]])
             print(f"sent: {c['_name']} | {c['title']} | {c['_clippers']} clippers | {c['_views']} views | from {c['_source']}")
         except Exception as e:
+            state.setdefault("fail_log", []).append(dt.datetime.now(dt.timezone.utc).isoformat())
             print("failed:", c.get("url"), e)
             traceback.print_exc()
     if "--test" not in sys.argv:
+        heartbeat(state)
         state["seen"] = list(seen)[-3000:]
         json.dump(state, open(STATE_FILE, "w"))
     elif not sent:
