@@ -43,7 +43,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null
-          pip install -q -U yt-dlp faster-whisper requests numpy "av<15"
+          pip install -q -U yt-dlp faster-whisper requests numpy
           mkdir -p fonts
           wget -q -O fonts/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf
           wget -q -O fonts/Poppins-Bold.ttf https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Bold.ttf
