@@ -5,7 +5,7 @@
   "after_press": 10,
   "lookback_hours": 1.5,
   "max_age_min": 60,
-  "max_per_run": 6,
+  "max_per_run": 3,
   "min_len": 8,
   "max_len": 12,
   "whisper_model": "small.en",
@@ -157,5 +157,6 @@
   ],
   "_calibration": "Re-calibrated 5 Dec 2026 after the grouping fix (distinct clippers, 30 s moments). Mega ~7/day, others ~2-4/day, Fortnite category fires only on big events.",
   "heartbeat_hour_utc": 9,
-  "hourly_status": true
+  "hourly_status": true,
+  "split_layout": true
 }

@@ -272,7 +272,7 @@ def ass_time(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def write_ass(path, hook, words, start, end):
+def write_ass(path, hook, words, start, end, hook_y=360, cap_y=1430, tag=""):
     lines = [f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -284,6 +284,7 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Hook,Poppins,70,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,1,0,0,0,100,100,0,0,3,22,0,5,90,90,0,1
 Style: Cap,Anton,104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,7,3,5,60,60,0,1
+Style: Tag,Anton,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,2,0,1,5,0,5,40,40,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -291,7 +292,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     d = end - start
     hook_txt = hook.replace("\\", "")
     lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(d)},Hook,,0,0,0,,"
-                 f"{{\\pos(540,360)\\fscx115\\fscy115\\t(0,180,\\fscx100\\fscy100)}}{hook_txt}")
+                 f"{{\\pos(540,{hook_y})\\fscx115\\fscy115\\t(0,180,\\fscx100\\fscy100)}}{hook_txt}")
+    if tag:
+        lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(d)},Tag,,0,0,0,,{{\\pos(540,1222)}}{tag}")
     ws = [w for w in words if w["e"] > start and w["s"] < end]
     chunks, cur = [], []
     for w in ws:
@@ -313,7 +316,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         col = "\\c&H0000E5FF&" if i % 3 == 1 else ""        # every third chunk in yellow
         last = ch[-1]["e"] - start + 0.35                  # hold until just after the last word is said
         lines.append(f"Dialogue: 1,{ass_time(s)},{ass_time(min(e, last, s + 2.0))},Cap,,0,0,0,,"
-                     f"{{\\pos(540,1430){col}\\fscx80\\fscy80\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}}{txt}")
+                     f"{{\\pos(540,{cap_y}){col}\\fscx80\\fscy80\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}}{txt}")
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
@@ -405,6 +408,77 @@ def render(raw, start, end, ass, out):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "6000k", "-bufsize", "12000k", "-c:a", "aac", "-b:a", "160k",
         "-movflags", "+faststart", out])
     return "crop" if cx is not None else "fit"
+
+
+def find_facecam(raw, start, end):
+    """A small face near a corner = the streamer's facecam. Returns (x, y, w, h, face_x) in source pixels, or None."""
+    try:
+        import cv2
+    except ImportError:
+        return None
+    cascade = cv2.CascadeClassifier(os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml"))
+    if cascade.empty():
+        return None
+    cap = cv2.VideoCapture(raw)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    sw, sh_ = cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920, cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1080
+    hits = []
+    for k in range(8):
+        t = start + (end - start) * (k + 0.5) / 8
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(t * fps))
+        ok, fr = cap.read()
+        if not ok:
+            continue
+        g = cv2.cvtColor(cv2.resize(fr, (960, 540)), cv2.COLOR_BGR2GRAY)
+        for (x, y, w, h) in cascade.detectMultiScale(g, 1.08, 5, minSize=(18, 18)):
+            cx, cy, a = (x + w / 2) / 960, (y + h / 2) / 540, (w * h) / (960 * 540)
+            corner = (cx < 0.33 or cx > 0.67) and (cy < 0.4 or cy > 0.6)
+            if 0.0006 <= a <= 0.02 and corner:
+                hits.append((cx, cy, w / 960))
+    cap.release()
+    if len(hits) < 3:
+        return None
+    hits.sort()
+    cx, cy, fw = hits[len(hits) // 2]
+    cw = min(0.42, max(0.14, fw * 5.8))                     # facecam ~6 face-widths wide, 16:9
+    chh = cw * 9 / 16 * sw / sh_
+    x0 = min(max(0.0, cx - cw / 2), 1 - cw)
+    y0 = min(max(0.0, cy - chh * 0.55), 1 - chh)
+    if x0 < 0.05:
+        x0 = 0.0
+    if x0 + cw > 0.95:
+        x0 = 1 - cw
+    if y0 < 0.05:
+        y0 = 0.0
+    if y0 + chh > 0.95:
+        y0 = 1 - chh
+    return (int(x0 * sw), int(y0 * sh_), int(cw * sw) // 2 * 2, int(chh * sh_) // 2 * 2, cx)
+
+
+def _render_vf(raw, start, end, vf, out):
+    sh(["ffmpeg", "-y", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", raw,
+        "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
+        "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-r", "30",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "6000k", "-bufsize", "12000k",
+        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out])
+
+
+def make_video(raw, start, end, hook, words, name, out, ass):
+    """Pick the layout, write captions to fit it, render. Split = game on top, streamer's facecam big below."""
+    cam = find_facecam(raw, start, end) if CFG.get("split_layout", True) else None
+    if cam:
+        x, y, w, h, cx = cam
+        frac = 0.72 if cx < 0.5 else 0.28                   # crop the game away from the facecam side
+        write_ass(ass, hook, words, start, end, hook_y=150, cap_y=1110, tag=f"{name.upper()}'S REACTION")
+        vf = (f"[0:v]split=3[a][b][c];"
+              f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=26:2,eq=brightness=-0.3[bg];"
+              f"[b]scale=1600:-2,crop=1080:760:(iw-ow)*{frac}:(ih-oh)/2[game];"
+              f"[c]crop={w}:{h}:{x}:{y},scale=900:-2,pad=iw+12:ih+12:6:6:color=white[cam];"
+              f"[bg][game]overlay=0:240[t1];[t1][cam]overlay=(W-w)/2:1270,ass={ass}:fontsdir={FONTS},format=yuv420p[v]")
+        _render_vf(raw, start, end, vf, out)
+        return "split"
+    write_ass(ass, hook, words, start, end)
+    return render(raw, start, end, ass, out)
 
 
 # ---------------- sending (Discord webhook, or Telegram) ----------------
@@ -520,9 +594,8 @@ def make_one(url, hook="", short=True):
         start, end = 0.0, dur
     c["_hook"] = hook.strip() or clean_hook(c["title"], c["_name"], words, start, end, peak)
     ass = f"{WORK}/{c['id']}.ass"
-    write_ass(ass, c["_hook"], words, start, end)
     out = f"{WORK}/{login}_{c['id'][:20]}_{'short' if short else 'full'}.mp4"
-    c["_layout"] = render(raw, start, end, ass, out)
+    c["_layout"] = make_video(raw, start, end, c["_hook"], words, c["_name"], out, ass)
     send(out, c)
 
 
@@ -591,9 +664,8 @@ def main():
                 start, end = pick_window(dur, peak, words, c.get("_rule"))
             ass = f"{WORK}/{c['id']}.ass"
             c["_hook"] = clean_hook(c["title"], c["_name"], words, start, end, peak)
-            write_ass(ass, c["_hook"], words, start, end)
             out = f"{WORK}/{c['_login']}_{c['id'][:20]}.mp4"
-            c["_layout"] = render(raw, start, end, ass, out)
+            c["_layout"] = make_video(raw, start, end, c["_hook"], words, c["_name"], out, ass)
             send(out, c)
             sent += 1
             state.setdefault("sent_log", []).append([dt.datetime.now(dt.timezone.utc).isoformat(), c["_name"]])
