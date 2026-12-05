@@ -142,6 +142,24 @@
         "emiru",
         "extraemily"
       ]
+    },
+    "explore": {
+      "min_clippers": 3,
+      "min_views_per_min": 10,
+      "min_views": 50,
+      "note": "Niche candidates (darts, chess, UK football): measured by the niche finder, not posted yet",
+      "logins": [
+        "gmhikaru",
+        "gothamchess",
+        "annacramling",
+        "nemsko",
+        "chessbrah",
+        "lukelittler",
+        "harrypinero",
+        "theburntchip",
+        "thebeterbrother",
+        "chrismd10"
+      ]
     }
   },
   "categories": [

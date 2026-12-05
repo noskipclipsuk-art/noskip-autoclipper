@@ -739,10 +739,45 @@ def calibrate(days=7, target_per_day=(3, 6)):
         tg_text(msg[i:i + 1900])
 
 
+# ---------------- niche finder: big demand, few clippers ----------------
+def niche(days=7):
+    """Rank every watched streamer by clip demand vs how many people clip them. High = underserved lane."""
+    tok = twitch_token()
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wl = watch_list()
+    rows = []
+    for batch in chunks(list(wl)):
+        for u in helix(tok, "users", [("login", l) for l in batch]):
+            clips = helix_all(tok, "clips", {"broadcaster_id": u["id"], "started_at": since}, limit=300)
+            if len(clips) < 5:
+                continue
+            views = sorted((c["view_count"] for c in clips), reverse=True)
+            top = views[:20]
+            demand = sum(top) / len(top)                     # how much people watch their best clips
+            n_clip = len({c.get("creator_id") or c["id"] for c in clips})
+            big = sum(1 for g in group_moments(clips) if clippers(g) >= 3)
+            score = demand / (n_clip + 5)                   # views per clipper: high = underserved
+            rows.append((score, u["display_name"], wl[u["login"].lower()].get("_tier", "?"), int(demand), n_clip, big))
+    rows.sort(reverse=True)
+    msg = [f"🧭 Niche finder, last {days} days: big clip demand with few clippers = underserved",
+           "rank. streamer (lane): avg top-clip views · different clippers · big moments"]
+    for i, (sc, name, tier, demand, ncl, big) in enumerate(rows[:15], 1):
+        msg.append(f"{i}. {name} ({tier}): {demand:,} · {ncl} clippers · {big} big moments")
+    msg.append("\nMost crowded (skip unless you're fastest):")
+    for sc, name, tier, demand, ncl, big in sorted(rows, key=lambda r: -r[4])[:5]:
+        msg.append(f"• {name}: {ncl} clippers")
+    text = "\n".join(msg)
+    print(text)
+    for i in range(0, len(text), 1900):
+        tg_text(text[i:i + 1900])
+
+
 
 if __name__ == "__main__":
     if "--calibrate" in sys.argv:
         calibrate()
+    elif "--niche" in sys.argv:
+        niche()
     elif os.environ.get("CLIP_URL", "").strip():
         make_one(os.environ["CLIP_URL"].strip(), os.environ.get("CLIP_HOOK", ""), os.environ.get("CLIP_SHORT", "true") == "true")
     else:
