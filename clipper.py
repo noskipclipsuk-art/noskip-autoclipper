@@ -181,7 +181,10 @@ def loudest_moment(wav):
 def transcribe(path):
     from faster_whisper import WhisperModel
     model = WhisperModel(CFG.get("whisper_model", "small.en"), device="cpu", compute_type="int8")
-    segs, _ = model.transcribe(path, word_timestamps=True, vad_filter=True)
+    import wave
+    with wave.open(path) as f:                            # 16 kHz mono wav we made with ffmpeg
+        audio = np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768.0
+    segs, _ = model.transcribe(audio, word_timestamps=True, vad_filter=True)
     return [{"w": w.word.strip(), "s": w.start, "e": w.end} for s in segs for w in (s.words or []) if w.word.strip()]
 
 
