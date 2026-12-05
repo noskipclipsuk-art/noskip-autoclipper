@@ -489,6 +489,43 @@ def hourly_status(state):
             + (f"\nOthers: {others}" if others else ""))
 
 
+def make_one(url, hook="", short=True):
+    """Process one Twitch clip link you choose (Run workflow > clip_url). Short = 8-15 s headline cut."""
+    tok = twitch_token()
+    slug = url.rstrip("/").split("/")[-1].split("?")[0]
+    data = helix(tok, "clips", {"id": slug})
+    if not data:
+        tg_text(f"❌ Couldn't find that clip: {url}")
+        return
+    c = data[0]
+    k = clip_end_key(c)
+    login = c["broadcaster_name"].lower().replace(" ", "")
+    c.update(_age=1.0, _vpm=0.0, _views=c["view_count"], _clippers=1, _score=0, _login=login,
+             _name=c["broadcaster_name"], _live=False, _rule={"_tier": "mega", "min_len": 10, "max_len": 15},
+             _moment=moment_id(k), _ids=[c["id"]], _vod_end=k[2] if k[0] == "vod" else None)
+    raw = f"{WORK}/{c['id']}.mp4"
+    c["_source"] = download_moment(c, raw)
+    wav = f"{WORK}/{c['id']}.wav"
+    sh(["ffmpeg", "-y", "-i", raw, "-ac", "1", "-ar", "16000", wav])
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                "-of", "csv=p=0", raw], capture_output=True, text=True).stdout.strip())
+    words = transcribe(wav)
+    peak = loudest_moment(wav)
+    if short:
+        if c["_source"] == "recording":
+            press = CFG.get("before_press", 35)
+            peak = min(max(peak, press - 12), press + 6)
+        start, end = pick_window(dur, peak, words, c["_rule"])
+    else:
+        start, end = 0.0, dur
+    c["_hook"] = hook.strip() or clean_hook(c["title"], c["_name"], words, start, end, peak)
+    ass = f"{WORK}/{c['id']}.ass"
+    write_ass(ass, c["_hook"], words, start, end)
+    out = f"{WORK}/{login}_{c['id'][:20]}_{'short' if short else 'full'}.mp4"
+    c["_layout"] = render(raw, start, end, ass, out)
+    send(out, c)
+
+
 def heartbeat(state):
     """Once a day (first run after HEARTBEAT_HOUR UTC): a short 'still running' message with yesterday's numbers."""
     now = dt.datetime.now(dt.timezone.utc)
@@ -634,5 +671,7 @@ def calibrate(days=7, target_per_day=(3, 6)):
 if __name__ == "__main__":
     if "--calibrate" in sys.argv:
         calibrate()
+    elif os.environ.get("CLIP_URL", "").strip():
+        make_one(os.environ["CLIP_URL"].strip(), os.environ.get("CLIP_HOOK", ""), os.environ.get("CLIP_SHORT", "true") == "true")
     else:
         main()
