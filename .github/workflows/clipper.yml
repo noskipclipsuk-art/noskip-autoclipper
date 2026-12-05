@@ -2,13 +2,17 @@ name: autoclipper
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
-  workflow_dispatch:
+    - cron: "*/10 * * * *"      # every 10 minutes (GitHub can run it a few minutes late)
+  workflow_dispatch:             # "Run workflow" button for a manual test
     inputs:
       hello:
         description: "Send a test message"
         type: boolean
         default: true
+      calibrate:
+        description: "Measure the last 7 days of clipping and suggest thresholds (no clips sent)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -46,7 +50,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }}
+        run: python clipper.py ${{ github.event.inputs.hello == 'true' && '--hello' || '' }} ${{ github.event.inputs.calibrate == 'true' && '--calibrate' || '' }}
       - name: Remember which clips were sent
         if: always()
         run: |
