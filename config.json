@@ -1,0 +1,20 @@
+{
+  "lookback_hours": 3,
+  "max_per_run": 2,
+  "min_views_default": 150,
+  "min_len": 8,
+  "max_len": 12,
+  "whisper_model": "small.en",
+  "streamers": [
+    {"login": "kaicenat", "min_views": 1500},
+    {"login": "jynxzi", "min_views": 800},
+    {"login": "caseoh_", "min_views": 800},
+    {"login": "plaqueboymax", "min_views": 500},
+    {"login": "stableronaldo", "min_views": 500},
+    {"login": "emiru", "min_views": 300},
+    {"login": "extraemily", "min_views": 200},
+    {"login": "angryginge13", "min_views": 200},
+    {"login": "chunkz", "min_views": 150},
+    {"login": "behzinga", "min_views": 150}
+  ]
+}
