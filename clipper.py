@@ -303,6 +303,13 @@ def tg_text(msg):
 def main():
     state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {"seen": []}
     seen = set(state["seen"])
+    if "--test" in sys.argv:
+        # end-to-end test: best moment of the last 24 h from the main lane, thresholds ignored, nothing remembered
+        CFG["lookback_hours"], CFG["max_age_min"], CFG["max_per_run"] = 24, 24 * 60, 1
+        CFG["tiers"] = {"mega": dict(CFG["tiers"]["mega"], min_clippers=2, min_views=1, min_views_per_min=0)}
+        CFG["categories"] = []
+        seen = set()
+        tg_text("🧪 Test run: making a Short from the most-clipped main-lane moment of the last 24 hours...")
     tok = twitch_token()
     cands = find_candidates(tok, seen)
     print(f"{len(cands)} clips over threshold")
@@ -331,8 +338,11 @@ def main():
         except Exception as e:
             print("failed:", c.get("url"), e)
             traceback.print_exc()
-    state["seen"] = list(seen)[-3000:]
-    json.dump(state, open(STATE_FILE, "w"))
+    if "--test" not in sys.argv:
+        state["seen"] = list(seen)[-3000:]
+        json.dump(state, open(STATE_FILE, "w"))
+    elif not sent:
+        tg_text("🧪 Test run found nothing to make, or it failed. Check the Actions log.")
     if "--hello" in sys.argv:
         tg_text(f"Auto-clipper is running ✅ Watching {len(watch_list())} streamers + {len(CFG.get('categories', []))} category. {len(cands)} clips over threshold right now.")
 
