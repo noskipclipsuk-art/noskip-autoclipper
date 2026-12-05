@@ -6,6 +6,7 @@ Keys come from GitHub Secrets (never put them in this file).
 """
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -69,21 +70,26 @@ def clip_end_key(c):
     return ("time", c["broadcaster_id"], made.timestamp())
 
 
-def group_moments(clips, gap=25.0):
-    """Group clips whose end points are within `gap` seconds: one group = one moment, len = people who clipped it."""
+def group_moments(clips, span=30.0):
+    """One group = one moment: clips whose Clip press falls within `span` seconds of the group's FIRST press
+    (no chaining, so a busy stream can't merge into one long 'moment')."""
     keyed = sorted(((clip_end_key(c), c) for c in clips), key=lambda kc: (kc[0][0], kc[0][1], kc[0][2]))
-    groups, cur, last = [], [], None
+    groups, cur = [], []
     for k, c in keyed:
-        if last and (k[0], k[1]) == (last[0], last[1]) and k[2] - last[2] <= gap:
+        if cur and (k[0], k[1]) == (cur[0][0][0], cur[0][0][1]) and k[2] - cur[0][0][2] <= span:
             cur.append((k, c))
         else:
             if cur:
                 groups.append(cur)
             cur = [(k, c)]
-        last = k
     if cur:
         groups.append(cur)
     return groups
+
+
+def clippers(group):
+    """How many DIFFERENT people clipped this moment (one person clipping 4 times counts once)."""
+    return len({c.get("creator_id") or c["id"] for _, c in group})
 
 
 def moment_id(k):
@@ -111,7 +117,7 @@ def find_candidates(tok, seen):
         age_min = max(1.0, (now - min(made)).total_seconds() / 60)
         if age_min > max_age:
             return
-        n = len(clips)
+        n = clippers(group)
         views = sum(c["view_count"] for c in clips)
         vpm = views / age_min
         best = max(clips, key=lambda c: c["view_count"])
@@ -121,7 +127,7 @@ def find_candidates(tok, seen):
             return
         viewers = live.get(login, 0)
         # main signal: how many people clipped it; backup: how fast the clips are being watched (audience-adjusted)
-        score = n * 25 + vpm / max(1.0, viewers / 10000) ** 0.5
+        score = n * 15 + 12 * math.log10(views + 1) + vpm / max(1.0, viewers / 10000) ** 0.5
         cands.append(dict(best, _age=age_min, _vpm=vpm, _views=views, _clippers=n, _score=score, _login=login,
                           _name=name, _live=login in live, _rule=rule, _moment=mid, _ids=[c["id"] for c in clips],
                           _vod_end=k_end if group[-1][0][0] == "vod" else None))
@@ -277,8 +283,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     ws = [w for w in words if w["e"] > start and w["s"] < end]
     chunks, cur = [], []
     for w in ws:
+        if cur and (w["s"] - cur[-1]["e"] > 0.3):          # natural pause: start a new caption
+            chunks.append(cur)
+            cur = []
         cur.append(w)
-        if len(cur) >= 2 or re.search(r"[.!?,]$", w["w"]):
+        if len(cur) >= 3 or re.search(r"[.!?,]$", w["w"]):
             chunks.append(cur)
             cur = []
     if cur:
@@ -290,22 +299,63 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if not txt:
             continue
         col = "\\c&H0000E5FF&" if i % 3 == 1 else ""        # every third chunk in yellow
-        lines.append(f"Dialogue: 1,{ass_time(s)},{ass_time(min(e, s + 2.5))},Cap,,0,0,0,,"
+        last = ch[-1]["e"] - start + 0.35                  # hold until just after the last word is said
+        lines.append(f"Dialogue: 1,{ass_time(s)},{ass_time(min(e, last, s + 2.0))},Cap,,0,0,0,,"
                      f"{{\\pos(540,1430){col}\\fscx80\\fscy80\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}}{txt}")
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
+def face_crop_x(raw, start, end):
+    """If a clear face is on screen (IRL stream / big facecam), return the source x to centre a 9:16 crop on it.
+    Returns None for gameplay with a small facecam, so the whole frame is shown instead."""
+    try:
+        import cv2
+    except ImportError:
+        return None
+    path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    cascade = cv2.CascadeClassifier(path)
+    if cascade.empty():
+        return None
+    cap = cv2.VideoCapture(raw)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    sw = cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920
+    hits = []
+    for k in range(6):
+        t = start + (end - start) * (k + 0.5) / 6
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(t * fps))
+        ok, fr = cap.read()
+        if not ok:
+            continue
+        small = cv2.resize(fr, (640, 360))
+        faces = cascade.detectMultiScale(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 1.1, 6, minSize=(36, 36))
+        big = [(x + w / 2) / 640 for (x, y, w, h) in faces if (w * h) / (640 * 360) >= 0.015]
+        if big:
+            hits.append(sorted(big)[len(big) // 2])
+    cap.release()
+    if len(hits) < 3:                                     # face not clear in most of the clip: keep the full frame
+        return None
+    cx = sorted(hits)[len(hits) // 2] * sw
+    return cx
+
+
 def render(raw, start, end, ass, out):
     d = end - start
-    vf = (f"[0:v]split=2[a][b];"
-          f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2,eq=brightness=-0.12[bg];"
-          f"[b]scale={W}:-2[fg];"
-          f"[bg][fg]overlay=(W-w)/2:(H-h)/2-40,ass={ass}:fontsdir={FONTS},format=yuv420p[v]")
+    cx = face_crop_x(raw, start, end)
+    if cx is not None:
+        # full-screen 9:16 crop centred on the person
+        vf = (f"[0:v]crop='min(iw,ih*9/16)':ih:'max(0,min(iw-ih*9/16,{cx:.0f}-ih*9/32))':0,"
+              f"scale={W}:{H},ass={ass}:fontsdir={FONTS},format=yuv420p[v]")
+    else:
+        vf = (f"[0:v]split=2[a][b];"
+              f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2,eq=brightness=-0.12[bg];"
+              f"[b]scale={W}:-2[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2-40,ass={ass}:fontsdir={FONTS},format=yuv420p[v]")
     sh(["ffmpeg", "-y", "-ss", f"{start:.2f}", "-t", f"{d:.2f}", "-i", raw,
         "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-r", "30",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "4500k", "-bufsize", "9000k", "-c:a", "aac", "-b:a", "160k",
         "-movflags", "+faststart", out])
+    return "crop" if cx is not None else "fit"
 
 
 # ---------------- sending (Discord webhook, or Telegram) ----------------
@@ -376,7 +426,7 @@ def main():
             c["_hook"] = clean_hook(c["title"], c["_name"], words, start, end, peak)
             write_ass(ass, c["_hook"], words, start, end)
             out = f"{WORK}/{c['_login']}_{c['id'][:20]}.mp4"
-            render(raw, start, end, ass, out)
+            c["_layout"] = render(raw, start, end, ass, out)
             send(out, c)
             sent += 1
             print(f"sent: {c['_name']} | {c['title']} | {c['_clippers']} clippers | {c['_views']} views | from {c['_source']}")
@@ -423,7 +473,7 @@ def calibrate(days=7, target_per_day=(3, 6)):
                 clips = helix_all(tok, "clips", {"broadcaster_id": u["id"], "started_at": since})
                 for g in group_moments(clips):
                     for k in ks:
-                        counts[k] += len(g) >= k
+                        counts[k] += clippers(g) >= k
         per_day = {k: counts[k] / days for k in ks}
         lo, hi = target_per_day
         pick = next((k for k in ks if per_day[k] <= hi), ks[-1])
@@ -435,7 +485,7 @@ def calibrate(days=7, target_per_day=(3, 6)):
         if not games:
             continue
         clips = helix_all(tok, "clips", {"game_id": games[0]["id"], "started_at": since}, limit=1000)
-        counts = {k: sum(len(g) >= k for g in group_moments(clips)) / days for k in ks}
+        counts = {k: sum(clippers(g) >= k for g in group_moments(clips)) / days for k in ks}
         pick = next((k for k in ks if counts[k] <= target_per_day[1]), ks[-1])
         report.append(f"\n{cat['name'].upper()} CATEGORY (top 1,000 clips)\n" + " ".join(f"{k}:{counts[k]:.1f}" for k in ks)
                       + f"\n→ suggested min_clippers: {pick} (now set to {cat.get('min_clippers')})")
